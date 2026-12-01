@@ -64,10 +64,7 @@
   <section id="vault-view">
     <div class="vault-top">
       <button class="btn btn-lock" id="lockBtn">ロック</button>
-      <label class="btn btn-add">
-        写真・動画を追加
-        <input type="file" id="fileInput" accept="image/*,video/*" multiple hidden />
-      </label>
+      <button type="button" class="btn btn-add" id="addBtn">写真・動画を追加</button>
     </div>
     <div id="status-msg"></div>
     <div class="media-list" id="mediaList"></div>
@@ -111,12 +108,12 @@
         setStatus("保存中...");
         const db = await openDb();
         let count = 0;
-        for (const file of fileList) {
+        for (const file of Array.from(fileList)) {
           const buf = await file.arrayBuffer();
           const tx = db.transaction("files", "readwrite");
           tx.objectStore("files").add({
             name: file.name || "media",
-            type: file.type || "application/octet-stream",
+            type: file.type || "image/jpeg",
             buffer: buf
           });
           await new Promise((res, rej) => {
@@ -130,6 +127,28 @@
       } catch (err) {
         setStatus("保存エラー: " + (err && err.message ? err.message : String(err)), true);
       }
+    }
+
+    function pickMedia() {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*,video/*,*/*";
+      input.multiple = true;
+      input.style.position = "fixed";
+      input.style.left = "-9999px";
+      document.body.appendChild(input);
+
+      input.addEventListener("change", async () => {
+        const files = input.files;
+        if (files && files.length > 0) {
+          await saveFiles(files);
+        } else {
+          setStatus("選択されたファイルが0件でした。別の選択画面から選び直してください。", true);
+        }
+        input.remove();
+      }, { once: true });
+
+      input.click();
     }
 
     async function renderMedia() {
@@ -224,10 +243,7 @@
       });
     });
 
-    document.getElementById("fileInput").addEventListener("change", (e) => {
-      if (e.target.files?.length) saveFiles(e.target.files);
-      e.target.value = "";
-    });
+    document.getElementById("addBtn").addEventListener("click", pickMedia);
 
     document.getElementById("lockBtn").addEventListener("click", () => {
       vaultView.style.display = "none";
