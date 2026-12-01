@@ -18,11 +18,12 @@
     .key.op { background: #ff9f0a; color: #fff; }
     .key.zero { grid-column: span 2; text-align: left; padding-left: 28px; }
 
-    #vault-view { display: none; flex: 1; flex-direction: column; background: #141416; padding: 20px; gap: 16px; }
-    .vault-top { display: flex; justify-content: space-between; align-items: center; }
+    #vault-view { display: none; flex: 1; flex-direction: column; background: #141416; padding: 20px; gap: 14px; }
+    .vault-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .btn { padding: 10px 14px; border-radius: 10px; border: none; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
     .btn-add { background: #0a84ff; color: #fff; }
     .btn-lock { background: #ff453a; color: #fff; }
+    #status-msg { font-size: 0.85rem; color: #ffd60a; min-height: 1.2em; word-break: break-all; }
     .media-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
     .card { background: #222226; border-radius: 12px; overflow: hidden; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
     .card img, .card video { width: 100%; height: 150px; object-fit: cover; border-radius: 8px; background: #000; }
@@ -68,6 +69,7 @@
         <input type="file" id="fileInput" accept="image/*,video/*" multiple hidden />
       </label>
     </div>
+    <div id="status-msg"></div>
     <div class="media-list" id="mediaList"></div>
   </section>
 
@@ -75,48 +77,91 @@
     const SECRET_CODE = "2580=";
     let rawSeq = "";
     let expr = "";
+    let activeUrls = [];
     const displayEl = document.getElementById("display");
     const calcView = document.getElementById("calc-view");
     const vaultView = document.getElementById("vault-view");
     const mediaList = document.getElementById("mediaList");
+    const statusMsg = document.getElementById("status-msg");
+
+    function setStatus(msg, isError = false) {
+      statusMsg.style.color = isError ? "#ff6961" : "#ffd60a";
+      statusMsg.textContent = msg;
+    }
 
     function openDb() {
       return new Promise((resolve, reject) => {
+        if (!("indexedDB" in window)) {
+          reject(new Error("このブラウザはIndexedDBに対応していません"));
+          return;
+        }
         const req = indexedDB.open("CalcVaultDB", 1);
-        req.onupgradeneeded = () => req.result.createObjectStore("files", { keyPath: "id", autoIncrement: true });
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains("files")) {
+            req.result.createObjectStore("files", { keyPath: "id", autoIncrement: true });
+          }
+        };
         req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        req.onerror = () => reject(req.error || new Error("DBを開けませんでした"));
       });
     }
 
     async function saveFiles(fileList) {
-      const db = await openDb();
-      const tx = db.transaction("files", "readwrite");
-      const store = tx.objectStore("files");
-      for (const file of fileList) {
-        store.add({ name: file.name, type: file.type, blob: file });
+      try {
+        setStatus("保存中...");
+        const db = await openDb();
+        let count = 0;
+        for (const file of fileList) {
+          const buf = await file.arrayBuffer();
+          const tx = db.transaction("files", "readwrite");
+          tx.objectStore("files").add({
+            name: file.name || "media",
+            type: file.type || "application/octet-stream",
+            buffer: buf
+          });
+          await new Promise((res, rej) => {
+            tx.oncomplete = res;
+            tx.onerror = () => rej(tx.error || new Error("書き込み失敗"));
+          });
+          count++;
+        }
+        setStatus(count + "件 保存しました");
+        await renderMedia();
+      } catch (err) {
+        setStatus("保存エラー: " + (err && err.message ? err.message : String(err)), true);
       }
-      await new Promise((res) => (tx.oncomplete = res));
-      renderMedia();
     }
 
     async function renderMedia() {
-      const db = await openDb();
-      const tx = db.transaction("files", "readonly");
-      const req = tx.objectStore("files").getAll();
-      req.onsuccess = () => {
+      try {
+        activeUrls.forEach((u) => URL.revokeObjectURL(u));
+        activeUrls = [];
+        const db = await openDb();
+        const tx = db.transaction("files", "readonly");
+        const items = await new Promise((res, rej) => {
+          const req = tx.objectStore("files").getAll();
+          req.onsuccess = () => res(req.result || []);
+          req.onerror = () => rej(req.error || new Error("読み込み失敗"));
+        });
+
         mediaList.innerHTML = "";
-        for (const item of req.result) {
-          const url = URL.createObjectURL(item.blob);
+        for (const item of items) {
+          const blob = new Blob([item.buffer], { type: item.type });
+          const url = URL.createObjectURL(blob);
+          activeUrls.push(url);
+
           const card = document.createElement("div");
           card.className = "card";
+
           const el = item.type.startsWith("video/")
-            ? Object.assign(document.createElement("video"), { src: url, controls: true })
+            ? Object.assign(document.createElement("video"), { src: url, controls: true, playsInline: true })
             : Object.assign(document.createElement("img"), { src: url, alt: item.name });
+
           const footer = document.createElement("div");
           footer.className = "card-footer";
           const nameSpan = document.createElement("span");
           nameSpan.textContent = item.name;
+
           const delBtn = document.createElement("button");
           delBtn.className = "del-btn";
           delBtn.textContent = "削除";
@@ -124,14 +169,17 @@
             const dtx = db.transaction("files", "readwrite");
             dtx.objectStore("files").delete(item.id);
             await new Promise((r) => (dtx.oncomplete = r));
-            URL.revokeObjectURL(url);
-            renderMedia();
+            await renderMedia();
+            setStatus("削除しました");
           };
+
           footer.append(nameSpan, delBtn);
           card.append(el, footer);
           mediaList.append(card);
         }
-      };
+      } catch (err) {
+        setStatus("表示エラー: " + (err && err.message ? err.message : String(err)), true);
+      }
     }
 
     document.querySelectorAll(".key").forEach((btn) => {
@@ -145,6 +193,7 @@
           rawSeq = ""; expr = ""; displayEl.textContent = "0";
           calcView.style.display = "none";
           vaultView.style.display = "flex";
+          setStatus("");
           await renderMedia();
           return;
         }
