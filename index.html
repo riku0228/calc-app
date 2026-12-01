@@ -27,8 +27,9 @@
     .media-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
     .card { background: #222226; border-radius: 12px; overflow: hidden; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
     .card img, .card video { width: 100%; height: 150px; object-fit: cover; border-radius: 8px; background: #000; }
-    .card-footer { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 0.8rem; color: #ccc; }
-    .del-btn { background: #3a3a3c; color: #ff6961; border: none; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+    .card-footer { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 0.8rem; color: #ccc; min-width: 0; }
+    .card-footer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+    .del-btn { background: #3a3a3c; color: #ff6961; border: none; border-radius: 6px; padding: 4px 8px; cursor: pointer; flex-shrink: 0; }
   </style>
 </head>
 <body>
