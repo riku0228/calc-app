@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="manifest" href="manifest.json" />
+  <title>電卓</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    body { background: #000; color: #fff; min-height: 100dvh; display: flex; flex-direction: column; }
+    #calc-view { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; padding: 20px; gap: 16px; }
+    #display { font-size: clamp(2.5rem, 10vw, 4.5rem); text-align: right; font-weight: 300; overflow-x: auto; white-space: nowrap; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .key { height: 72px; border-radius: 999px; border: none; font-size: 1.6rem; background: #333; color: #fff; cursor: pointer; }
+    .key:active { filter: brightness(1.3); }
+    .key.fn { background: #a5a5a5; color: #000; }
+    .key.op { background: #ff9f0a; color: #fff; }
+    .key.zero { grid-column: span 2; text-align: left; padding-left: 28px; }
+
+    #vault-view { display: none; flex: 1; flex-direction: column; background: #141416; padding: 20px; gap: 16px; }
+    .vault-top { display: flex; justify-content: space-between; align-items: center; }
+    .btn { padding: 10px 14px; border-radius: 10px; border: none; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+    .btn-add { background: #0a84ff; color: #fff; }
+    .btn-lock { background: #ff453a; color: #fff; }
+    .media-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .card { background: #222226; border-radius: 12px; overflow: hidden; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+    .card img, .card video { width: 100%; height: 150px; object-fit: cover; border-radius: 8px; background: #000; }
+    .card-footer { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 0.8rem; color: #ccc; }
+    .del-btn { background: #3a3a3c; color: #ff6961; border: none; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main id="calc-view">
+    <div id="display">0</div>
+    <div class="grid">
+      <button class="key fn" data-val="AC">AC</button>
+      <button class="key fn" data-val="+/-">+/-</button>
+      <button class="key fn" data-val="%">%</button>
+      <button class="key op" data-val="÷">÷</button>
+
+      <button class="key" data-val="7">7</button>
+      <button class="key" data-val="8">8</button>
+      <button class="key" data-val="9">9</button>
+      <button class="key op" data-val="×">×</button>
+
+      <button class="key" data-val="4">4</button>
+      <button class="key" data-val="5">5</button>
+      <button class="key" data-val="6">6</button>
+      <button class="key op" data-val="-">-</button>
+
+      <button class="key" data-val="1">1</button>
+      <button class="key" data-val="2">2</button>
+      <button class="key" data-val="3">3</button>
+      <button class="key op" data-val="+">+</button>
+
+      <button class="key zero" data-val="0">0</button>
+      <button class="key" data-val=".">.</button>
+      <button class="key op" data-val="=">=</button>
+    </div>
+  </main>
+
+  <section id="vault-view">
+    <div class="vault-top">
+      <button class="btn btn-lock" id="lockBtn">ロック</button>
+      <label class="btn btn-add">
+        写真・動画を追加
+        <input type="file" id="fileInput" accept="image/*,video/*" multiple hidden />
+      </label>
+    </div>
+    <div class="media-list" id="mediaList"></div>
+  </section>
+
+  <script>
+    const SECRET_CODE = "2580=";
+    let rawSeq = "";
+    let expr = "";
+    const displayEl = document.getElementById("display");
+    const calcView = document.getElementById("calc-view");
+    const vaultView = document.getElementById("vault-view");
+    const mediaList = document.getElementById("mediaList");
+
+    function openDb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open("CalcVaultDB", 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("files", { keyPath: "id", autoIncrement: true });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveFiles(fileList) {
+      const db = await openDb();
+      const tx = db.transaction("files", "readwrite");
+      const store = tx.objectStore("files");
+      for (const file of fileList) {
+        store.add({ name: file.name, type: file.type, blob: file });
+      }
+      await new Promise((res) => (tx.oncomplete = res));
+      renderMedia();
+    }
+
+    async function renderMedia() {
+      const db = await openDb();
+      const tx = db.transaction("files", "readonly");
+      const req = tx.objectStore("files").getAll();
+      req.onsuccess = () => {
+        mediaList.innerHTML = "";
+        for (const item of req.result) {
+          const url = URL.createObjectURL(item.blob);
+          const card = document.createElement("div");
+          card.className = "card";
+          const el = item.type.startsWith("video/")
+            ? Object.assign(document.createElement("video"), { src: url, controls: true })
+            : Object.assign(document.createElement("img"), { src: url, alt: item.name });
+          const footer = document.createElement("div");
+          footer.className = "card-footer";
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = item.name;
+          const delBtn = document.createElement("button");
+          delBtn.className = "del-btn";
+          delBtn.textContent = "削除";
+          delBtn.onclick = async () => {
+            const dtx = db.transaction("files", "readwrite");
+            dtx.objectStore("files").delete(item.id);
+            await new Promise((r) => (dtx.oncomplete = r));
+            URL.revokeObjectURL(url);
+            renderMedia();
+          };
+          footer.append(nameSpan, delBtn);
+          card.append(el, footer);
+          mediaList.append(card);
+        }
+      };
+    }
+
+    document.querySelectorAll(".key").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const val = btn.dataset.val;
+        if (val === "AC") {
+          rawSeq = ""; expr = ""; displayEl.textContent = "0"; return;
+        }
+        rawSeq += val;
+        if (rawSeq.endsWith(SECRET_CODE)) {
+          rawSeq = ""; expr = ""; displayEl.textContent = "0";
+          calcView.style.display = "none";
+          vaultView.style.display = "flex";
+          await renderMedia();
+          return;
+        }
+        if (val === "=") {
+          try {
+            const safe = expr.replace(/×/g, "*").replace(/÷/g, "/");
+            if (!/^[0-9+\-*/().\s]+$/.test(safe)) throw new Error();
+            const res = Function('"use strict"; return (' + safe + ')')();
+            expr = String(Number.isFinite(res) ? res : "エラー");
+            displayEl.textContent = expr;
+          } catch {
+            expr = ""; displayEl.textContent = "エラー";
+          }
+          return;
+        }
+        if (val === "+/-") {
+          expr = expr.startsWith("-") ? expr.slice(1) : "-" + expr;
+          displayEl.textContent = expr || "0";
+          return;
+        }
+        if (val === "%") {
+          const num = parseFloat(expr);
+          if (!Number.isNaN(num)) { expr = String(num / 100); displayEl.textContent = expr; }
+          return;
+        }
+        expr += val;
+        displayEl.textContent = expr;
+      });
+    });
+
+    document.getElementById("fileInput").addEventListener("change", (e) => {
+      if (e.target.files?.length) saveFiles(e.target.files);
+      e.target.value = "";
+    });
+
+    document.getElementById("lockBtn").addEventListener("click", () => {
+      vaultView.style.display = "none";
+      calcView.style.display = "flex";
+    });
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>
